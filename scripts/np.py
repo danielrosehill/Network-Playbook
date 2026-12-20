@@ -7,6 +7,7 @@
   np.py diff [--site S] [--scan F] compare a scan with the definition
   np.py validate [--site S | --file F]           integrity and readiness report
   np.py build [--site S] [--date YYYY-MM-DD]     render the PDF and machine JSON
+  np.py diagram [--site S | --file F] [--out F]  write a homelab-diagram project (.homelab.json)
 
 Output is JSON on stdout. Exit code 1 means errors were found.
 """
@@ -557,6 +558,198 @@ def cmd_build(a):
     out({"title": title, "pdf": str(pdf), "json": str(js), "warnings": warn, "readiness_gaps": gaps, "typst": r.stderr.strip()})
 
 
+# ---------- homelab-diagram export ----------
+# Target format: https://github.com/Goblinmine/homelab-diagram, schemaVersion 3.
+HD_ROLE = {"ont": "isp", "modem": "isp", "router": "firewall", "firewall": "firewall", "switch": "switch",
+           "ap": "ap", "server": "server", "nas": "nas", "client": "workstation"}
+HD_ICON = {"ont": "glyph-router", "modem": "glyph-router", "router": "glyph-router", "firewall": "glyph-shield",
+           "switch": "glyph-switch", "ap": "glyph-antenna", "server": "glyph-server", "nas": "glyph-hdd",
+           "client": "glyph-desktop", "vm": "glyph-container"}
+HD_COLOURS = ["#58a6ff", "#f0883e", "#bc8cff", "#3fb950", "#e3b341", "#ff7b72", "#39c5cf", "#db61a2"]
+HD_LAYOUT_NODE = ("x", "y", "w", "h", "locked")
+HD_LAYOUT_LINK = ("waypoints", "labelAt")
+
+
+def prune(d):
+    return {k: v for k, v in d.items() if v not in (None, "", [], {})}
+
+
+def homelab_diagram(net):
+    """Map network.json to a homelab-diagram project. Returns (project, notes about what was guessed or left out)."""
+    notes = []
+    devices = {d["id"]: d for d in net["devices"]}
+    prefixes = net.get("prefixes", [])
+    only = prefixes[0]["id"] if len(prefixes) == 1 else None
+    tagged_all = [p["id"] for p in prefixes if p.get("vlan")]
+    zones = [z["name"] for z in net.get("dns", {}).get("zones", [])]
+    domain = zones[0] if zones else None
+    ra = net.get("remote_access", {})
+    tail = ra.get("tailscale", {}).get("nodes", [])
+    on_tail = {n["device"] for n in tail if n.get("device")}
+    routes = [r for t in ra.get("cloudflare_tunnels", []) for r in t.get("routes", [])]
+    public = {r.get("hostname") for r in routes}
+
+    vlans = [prune({"id": p["id"], "tag": f"VLAN {p['vlan']}" if p.get("vlan") else None, "name": p.get("name", p["id"]),
+                    "subnet": p.get("cidr"), "color": HD_COLOURS[n % len(HD_COLOURS)]}) for n, p in enumerate(prefixes)]
+    if tail:
+        vlans.append({"id": "tailnet", "tag": "tailnet", "name": "Tailscale", "subnet": "100.64.0.0/10",
+                      "color": "#8b949e", "overlay": True})
+
+    circuits = net.get("internet", {}).get("circuits", [])
+    nodes = [{"kind": k, "id": f"panel-{k}"} for k in ("title", "vlanTable", "legend")]
+    nodes.append(prune({"kind": "internet", "id": "internet", "note": net.get("internet", {}).get("provider", {}).get("name"),
+                        "ports": [{"id": c["id"]} for c in circuits] or [{"id": "wan"}]}))
+
+    def port(i):
+        nets = [ip.get("prefix") for ip in i.get("ip_addresses", []) if ip.get("prefix")]
+        use = i.get("use")
+        untagged = None if use in ("wan", "spare") else (nets[0] if nets else only)
+        tagged = [v for v in tagged_all if v != untagged] if use == "trunk" else []
+        if tagged:
+            notes.append(f"trunk port {i['id']}: assumed to carry every VLAN")
+        return prune({"id": i["id"], "label": i.get("label"), "type": "sfp" if i.get("type") == "sfp" else "rj45",
+                      "untagged": untagged, "tagged": tagged})
+
+    def facts(d):
+        fields = [{"name": f"MAC {i.get('label') or i['id']}", "value": i["mac"]} for i in d.get("interfaces", []) if i.get("mac")]
+        ips = list(ips_of(d))
+        fields += [{"name": "Also at", "value": ip["address"]} for _, ip in ips[1:]]
+        fields += [{"name": "DNS name", "value": ip["dns_name"]} for _, ip in ips if ip.get("dns_name")]
+        return {"ip": ips[0][1]["address"] if ips else None, "vlan": ips[0][1].get("prefix") if ips else None,
+                "os": d.get("os"), "icons": [HD_ICON.get(d.get("role"), "glyph-app")], "notes": d.get("notes"),
+                "url": d.get("admin", {}).get("url"), "fields": fields[:30],
+                "overlays": ["tailnet"] if d["id"] in on_tail else []}
+
+    def host_part(url):
+        host = re.sub(r"^https?://", "", url or "").split("/")[0].split(":")[0]
+        part = host[: -len(domain) - 1] if domain and host.endswith("." + domain) else None
+        return part, ("public" if host in public else "local") if part else None
+
+    guests = {d["id"] for d in net["devices"] if d.get("hosted_on") in devices}
+    rows = collections.defaultdict(list)
+    for s in net.get("services", []):
+        if s.get("host") in guests:
+            rows[s["host"]].append(prune({"name": s.get("name", s["id"]), "host": host_part(s.get("url"))[0]}))
+
+    for d in net["devices"]:
+        if d["id"] in guests:
+            continue
+        ports = [port(i) for i in sorted(d.get("interfaces", []), key=lambda i: (i.get("row", 1), i.get("position") or 99)) if is_physical(i)]
+        if d.get("role") not in HD_ROLE:
+            notes.append(f"{d['id']}: role {d.get('role')!r} drawn as 'other'")
+        node = {"kind": "device", "id": d["id"], "role": HD_ROLE.get(d.get("role"), "other"), "name": d.get("name", d["id"]),
+                "type": d.get("role"), "model": " ".join(filter(None, [d.get("make"), d.get("model")])), **facts(d), "ports": ports,
+                "showPortRow": True if len(ports) > 1 else None,
+                "trunk": True if any(p.get("tagged") for p in ports) else None,
+                "ssids": [prune({"name": w["ssid"], "redactedName": f"Wi-Fi {n}", "vlan": w.get("prefix")})
+                          for n, w in enumerate(net.get("wireless", []), 1) if d["id"] in w.get("aps", [])]}
+        if node["trunk"]:
+            node["vlan"] = None
+        nodes.append(prune(node))
+    for d in net["devices"]:
+        if d["id"] not in guests:
+            continue
+        parent, seen = d["hosted_on"], {d["id"]}
+        # The editor nests items one level deep: anything deeper moves up to the outer guest.
+        while parent in guests and devices[parent]["hosted_on"] in guests and parent not in seen:
+            seen.add(parent)
+            parent = devices[parent]["hosted_on"]
+        nodes.append(prune({"kind": "item", "id": d["id"], "parent": parent, "type": "VM", "name": d.get("name", d["id"]),
+                            **dict(facts(d), os=None), "note": d.get("os"), "rows": rows[d["id"]]}))
+    for s in net.get("services", []):
+        if s.get("host") in guests:
+            continue
+        if s.get("host") not in devices:
+            notes.append(f"service {s['id']}: host {s.get('host')!r} is not a device, left out")
+            continue
+        part, exposure = host_part(s.get("url"))
+        nodes.append(prune({"kind": "item", "id": f"svc-{s['id']}", "parent": s["host"], "type": "APP", "name": s.get("name", s["id"]),
+                            "icons": ["glyph-app"], "host": part, "exposure": exposure, "url": s.get("url")}))
+
+    links, cabled = [], set()
+    for c in net.get("cables", []):
+        ends = [{"node": c[e]["device"], "port": c[e]["interface"]} for e in "ab"]
+        cabled.update(e["node"] for e in ends)
+        # An empty speed means "not known"; leaving it out would claim 1G.
+        links.append({"id": c["id"], "kind": "cable", "a": ends[0], "b": ends[1], "label": c["id"], "speed": c.get("speed", "")})
+    for c in circuits:
+        far = c.get("device")
+        # A circuit lands on the router, but a modem or ONT cabled to that port sits upstream.
+        for cab in net.get("cables", []):
+            for x, y in (("a", "b"), ("b", "a")):
+                if (cab[x]["device"], cab[x]["interface"]) == (c.get("device"), c.get("interface")) \
+                        and devices.get(cab[y]["device"], {}).get("role") in ("ont", "modem"):
+                    far = cab[y]["device"]
+        if far in devices:
+            end = {"node": far} if far != c.get("device") else prune({"node": far, "port": c.get("interface")})
+            links.append(prune({"id": f"wan-{c['id']}", "kind": "tunnel", "a": {"node": "internet", "port": c["id"]}, "b": end, "label": c.get("type")}))
+            cabled.add(far)
+    aps = sorted({a for w in net.get("wireless", []) for a in w.get("aps", [])})
+    for d in net["devices"]:
+        if d["id"] in cabled or d["id"] in guests:
+            continue
+        if len(aps) == 1 and d["id"] not in aps and any(i.get("type") == "wifi" for i in d.get("interfaces", [])):
+            links.append(prune({"id": f"wifi-{d['id']}", "kind": "wireless", "a": {"node": aps[0]}, "b": {"node": d["id"]}, "vlan": facts(d)["vlan"]}))
+        else:
+            notes.append(f"{d['id']}: no cable recorded, drawn unconnected")
+    by_ip = {ip["address"]: d["id"] for d in net["devices"] for _, ip in ips_of(d)}
+    for t in ra.get("cloudflare_tunnels", []):
+        if t.get("connector") in devices:
+            links.append({"id": f"cf-{t['name']}", "kind": "flow", "a": {"node": "internet"}, "b": {"node": t["connector"]}, "label": "Cloudflare tunnel"})
+    for n, f in enumerate(ra.get("port_forwards", []), 1):
+        target = str(f.get("target", ""))
+        node = target if target in devices else by_ip.get(target.split(":")[0])
+        if node:
+            links.append({"id": f"fwd-{n}", "kind": "flow", "a": {"node": "internet"}, "b": {"node": node},
+                          "label": f"{f.get('external')}/{f.get('protocol', 'tcp')}"})
+        else:
+            notes.append(f"port forward {f.get('external')}: target {target!r} not matched to a device, left out")
+
+    project = {"schemaVersion": 3, "meta": prune({"title": net["site"]["name"], "domain": domain}),
+               "redaction": {"domain": True, "domainPlaceholder": "example.com", "ssidNames": True, "fields": True, "publicIps": True},
+               "vlans": vlans, "nodes": nodes, "links": links}
+    return project, list(dict.fromkeys(notes))
+
+
+def keep_layout(project, old):
+    """Carry positions, hand-made routes, areas, notes and chosen icons over from an arranged diagram."""
+    before = {n["id"]: n for n in old.get("nodes", [])}
+    for n in project["nodes"]:
+        prev = before.get(n["id"], {})
+        n.update({k: prev[k] for k in HD_LAYOUT_NODE if prev.get(k) is not None})
+        if prev.get("icons"):
+            n["icons"] = prev["icons"]
+    project["nodes"] += [n for n in old.get("nodes", []) if n.get("kind") in ("area", "note")]
+    routes = {l["id"]: l for l in old.get("links", []) if l.get("id")}
+    for l in project["links"]:
+        prev = routes.get(l["id"], {})
+        l.update({k: prev[k] for k in HD_LAYOUT_LINK if prev.get(k) is not None})
+        for e in "ab":
+            l[e].update({k: v for k, v in prev.get(e, {}).items() if k in ("side", "at")})
+    for k in ("theme", "themeColors", "icons", "hiddenLayers"):
+        if old.get(k):
+            project[k] = old[k]
+
+
+def cmd_diagram(a):
+    net, site = resolve_input(a)
+    err, _, _ = validate(net, site)
+    if err:
+        out({"errors": err})
+        sys.exit(1)
+    dest = Path(a.out) if a.out else site / "diagram" / f"{net['site']['slug']}.homelab.json"
+    layout = Path(a.layout) if a.layout else dest
+    project, notes = homelab_diagram(net)
+    if layout.exists():
+        keep_layout(project, load(layout))
+    elif a.layout:
+        sys.exit(f"No such file: {layout}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(project, indent=2, ensure_ascii=False) + "\n")
+    out({"diagram": str(dest), "layout_from": str(layout) if layout.exists() and (a.layout or any("x" in n for n in project["nodes"])) else None,
+         "nodes": len(project["nodes"]), "links": len(project["links"]), "check": notes})
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
@@ -566,11 +759,12 @@ def main():
     d = s.add_parser("diff"); d.add_argument("--site"); d.add_argument("--scan")
     v = s.add_parser("validate"); v.add_argument("--site"); v.add_argument("--file")
     b = s.add_parser("build"); b.add_argument("--site"); b.add_argument("--file"); b.add_argument("--date"); b.add_argument("--out")
+    g = s.add_parser("diagram"); g.add_argument("--site"); g.add_argument("--file"); g.add_argument("--out"); g.add_argument("--layout")
     a = p.parse_args()
     if a.cmd == "path":
         path, rule = data_dir()
         return out({"data_dir": str(path), "rule": rule})
-    {"init": cmd_init, "scan": cmd_scan, "diff": cmd_diff, "validate": cmd_validate, "build": cmd_build}[a.cmd](a)
+    {"init": cmd_init, "scan": cmd_scan, "diff": cmd_diff, "validate": cmd_validate, "build": cmd_build, "diagram": cmd_diagram}[a.cmd](a)
 
 
 if __name__ == "__main__":

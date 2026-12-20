@@ -1,0 +1,18 @@
+{
+  "skills": [
+    {
+      "skill": "draw-diagram",
+      "repo": "Goblinmine/homelab-diagram",
+      "path": "CLAUDE.md",
+      "commit": "3c62fbd1ec87530bfddbd39075e645fb3995fbf9",
+      "licence": "MIT",
+      "mode": "adapted",
+      "changes": "Distilled the project format into an exporter from network.json and a short skill",
+      "imported": "2026-12-20",
+      "copyright": [
+        "Copyright (c) 2026 Goblinmine"
+      ],
+      "licence_file": "licenses/Goblinmine__homelab-diagram.txt"
+    }
+  ]
+}

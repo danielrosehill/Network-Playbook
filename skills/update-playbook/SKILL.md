@@ -17,4 +17,4 @@ description: Keep the network documentation current by rescanning, re-probing, r
 4. Update `network.json`, set `last_verified` on what you confirmed, and add a `changelog` entry with the date.
 5. Check that rebuild steps still match. A moved port means editing the steps that name it.
 6. Report anything with an old `last_verified` or a PACE route that has never been tested.
-7. If anything changed, run `build-playbook`. If nothing changed, say so and don't issue a new copy.
+7. If anything changed, run `build-playbook`, and `draw-diagram` if the site has a `diagram/` folder. If nothing changed, say so and don't issue a new copy.

@@ -9,7 +9,7 @@
 | `devices[]` | `id`, `name`, `role` (`ont`, `modem`, `router`, `firewall`, `switch`, `ap`, `server`, `nas`, `vm`, `client`), `make`, `model`, `rack`, `os`, `hosted_on`, `admin {url, credential_ref}`, `photos[]`, `notes`, `source`, `last_verified`, `interfaces[]` |
 | `devices[].interfaces[]` | `id`, `label` (as printed), `type` (`rj45`, `sfp`, `wifi`, `virtual`), `face` (`front`, `rear`), `row`, `position` (left to right, from 1), `use` (`wan`, `uplink`, `trunk`, `lan`, `mgmt`, `spare`), `os_name`, `mac`, `ip_addresses[]` |
 | `ip_addresses[]` | `address`, `prefix`, `assignment` (`static`, `reservation`, `dhcp`), `dns_name` |
-| `cables[]` | `id`, `a {device, interface}`, `b {device, interface}`, `type`, `colour`, `length`, `notes` |
+| `cables[]` | `id`, `a {device, interface}`, `b {device, interface}`, `type`, `colour`, `length`, `speed` (optional: `1G`, `2.5G`, `10G`), `notes` |
 | `prefixes[]` | `id`, `name`, `cidr`, `vlan`, `gateway`, `dns[]`, `domain`, `ip_ranges[] {kind, start, end, server, lease}` |
 | `wireless[]` | `ssid`, `bands`, `prefix`, `password_ref`, `aps[]` |
 | `internet` | `provider {name, support, account_ref}`, `circuits[] {id, name, type, handoff, device, interface, addressing, credential_ref}`, `public_ip {address, kind, observed}` |

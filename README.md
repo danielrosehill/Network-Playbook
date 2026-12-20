@@ -2,10 +2,11 @@
 
 Agent skills that document a home network well enough to rebuild it after a move. The test of success: you can unplug everything, carry it to a new address, and put it back together from the printout.
 
-One definition, `network.json`, produces two outputs:
+One definition, `network.json`, produces three outputs:
 
 - **PDF playbook** (Typst), to print and follow: move-out checks, rebuild steps, topology, DHCP range and reservations, port maps of each device, cable schedule, fallback plans, remote access and DNS.
 - **Machine JSON**, for an agent helping with the rebuild: the same facts plus ordered steps, each with a check.
+- **Editable diagram** for the open source [homelab-diagram](https://github.com/Goblinmine/homelab-diagram) editor: ports, VLANs, cables and VMs, exported as PNG or SVG.
 
 ## Skills
 
@@ -16,6 +17,7 @@ One definition, `network.json`, produces two outputs:
 | `probe-infrastructure` | Read-only probe of router, DHCP, servers, Tailscale, Cloudflare, public IP, DNS |
 | `document-hardware` | Photos and notes into port maps, cable schedule and layout |
 | `build-playbook` | Render the dated PDF and JSON, save to Google Drive |
+| `draw-diagram` | Export the network to the homelab-diagram editor, keeping your layout on updates ([third-party credit](THIRD_PARTY.md)) |
 | `update-playbook` | Find drift, record it, reissue |
 | `rebuild-network` | Walk through reassembly at a new location |
 

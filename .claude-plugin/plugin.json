@@ -1,12 +1,12 @@
 {
   "name": "network-playbook",
-  "version": "0.1.0",
-  "description": "Document a home network so it can be rebuilt after a move: scan and probe it, then keep a printable PDF playbook and an agent-readable JSON definition.",
+  "version": "0.2.0",
+  "description": "Document a home network so it can be rebuilt after a move: scan and probe it, then keep a printable PDF playbook, an agent-readable JSON definition and an editable network diagram.",
   "author": {
     "name": "Daniel Rosehill",
     "url": "https://github.com/danielrosehill"
   },
   "repository": "https://github.com/danielrosehill/Network-Playbook",
   "license": "MIT",
-  "keywords": ["network-documentation", "home-network", "homelab", "arp-scan", "typst", "port-map", "cable-schedule", "disaster-recovery", "tailscale", "cloudflare-tunnel"]
+  "keywords": ["network-documentation", "home-network", "homelab", "arp-scan", "typst", "port-map", "network-diagram", "cable-schedule", "disaster-recovery", "tailscale", "cloudflare-tunnel"]
 }
